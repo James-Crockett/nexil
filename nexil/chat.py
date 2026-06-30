@@ -13,7 +13,8 @@ def detect_model_caps(model_path):
 
     if not model_path:
         return caps
-    tok_config = Path(model_path) / "tokenizer_config.json"
+    model_dir = Path(model_path)
+    tok_config = model_dir / "tokenizer_config.json"
 
     if not tok_config.exists():
         return caps
@@ -31,6 +32,15 @@ def detect_model_caps(model_path):
             caps["thinks"] = True
         elif token == "<tool_call>":
             caps["native_tools"] = True
+
+    chat_template = model_dir / "chat_template.jinja"
+    if chat_template.exists():
+        try:
+            template = chat_template.read_text()
+            if "<think>" in template or "enable_thinking" in template:
+                caps["thinks"] = True
+        except OSError:
+            pass
     return caps
 
 

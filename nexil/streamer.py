@@ -19,8 +19,22 @@ class ThinkingStreamer:
         self.think_line = ""
         self.inside_think = False
         self.inside_tool_call = False
+        self.pending_reasoning = thinks
         self.frame = 0
         self.printed_lines = 0  # track lines printed outside think tags
+
+    def _looks_like_reasoning(self, text):
+        """Detect Qwen-style leading reasoning emitted without <think> tags."""
+        stripped = text.strip().lower()
+        return stripped.startswith((
+            "okay,",
+            "ok,",
+            "i need",
+            "i should",
+            "let me",
+            "the user",
+            "we need",
+        ))
 
     def _render_think_line(self):
         """Render the current thinking text as a single spinner line."""
@@ -106,6 +120,31 @@ class ThinkingStreamer:
             self.buffer = ""
             return False
 
+        if self.pending_reasoning:
+            split = re.search(r"\n\s*\n", self.buffer)
+            if split:
+                before = self.buffer[:split.start()]
+                after = self.buffer[split.end():]
+                self.pending_reasoning = False
+                if self._looks_like_reasoning(before):
+                    self.think_line = before
+                    self._render_think_line()
+                    self._clear_line()
+                    self.buffer = after
+                    if not self.buffer:
+                        return False
+                else:
+                    self.buffer = before + self.buffer[split.start():]
+            elif len(self.buffer) < 320:
+                return False
+            elif self._looks_like_reasoning(self.buffer):
+                self.think_line = self.buffer
+                self.buffer = ""
+                self._render_think_line()
+                return False
+            else:
+                self.pending_reasoning = False
+
         # Outside think/tool_call tags — wait for partial tags to resolve,
         # but only if it looks like a real XML tag (< followed by a letter or /)
         if re.search(r'<[a-zA-Z/]', self.buffer) and not self.buffer.endswith(">"):
@@ -133,6 +172,8 @@ class ThinkingStreamer:
             self._clear_line()
         if self.buffer and not self.inside_think:
             cleaned = re.sub(r'</?think>', '', self.buffer)
+            if self.pending_reasoning and self._looks_like_reasoning(cleaned):
+                cleaned = ""
             if cleaned.strip():
                 self.printed_lines += cleaned.count("\n")
                 print(cleaned, end="", flush=True)
